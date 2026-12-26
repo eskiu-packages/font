@@ -445,15 +445,23 @@ float _f_f2dot14(*Font self, uint64 at) {
     return (float)_f_s16(self, at) / 16384.0;
 }
 
-bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth) {
-    if (depth > 8) return false;
+// `budget` is the curves left for the whole glyph, a component taking 256 too: composites of
+// composites would multiply without end.
+bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, *int budget) {
+    *budget -= 256;
+    if (depth > 8 || *budget < 0) return false;
     uint64 at = 0;
     uint64 len = 0;
     if (!_f_glyph_range(self, g, &at, &len)) return false;
     if (len == 0) return true;
     if (len < 10) return false;
     int ncontours = _f_s16(self, at);
-    if (ncontours >= 0) return ncontours == 0 || _f_simple(self, at, len, ncontours, t, out);
+    if (ncontours >= 0) {
+        int before = out.size;
+        bool ok = ncontours == 0 || _f_simple(self, at, len, ncontours, t, out);
+        *budget -= out.size - before;
+        return ok;
+    }
     uint64 p = at + 10;
     uint64 end = at + len;
     while (true) {
@@ -499,7 +507,7 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth) 
         }
         _FontXf c = _FontXf{t.a * m.a + t.c * m.b, t.b * m.a + t.d * m.b, t.a * m.c + t.c * m.d, t.b * m.c + t.d * m.d,
             t.a * m.e + t.c * m.f + t.e, t.b * m.e + t.d * m.f + t.f};
-        if (!_f_outline(self, child, &c, out, depth + 1)) return false;
+        if (!_f_outline(self, child, &c, out, depth + 1, budget)) return false;
         if ((flags & 0x20) == 0) break;
     }
     return true;
@@ -509,5 +517,6 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth) 
 // data is malformed (out then holds what was read before the error).
 bool Font_outline(*Font self, int g, List<FontCurve>* out) {
     _FontXf id = _FontXf{1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
-    return _f_outline(self, g, &id, out, 0);
+    int budget = 262144;
+    return _f_outline(self, g, &id, out, 0, &budget);
 }

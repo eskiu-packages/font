@@ -184,6 +184,13 @@ int main() {
             g.free();
         } else free(copy);
     }
+    // a glyph wider than the atlas its area asks for
+    Result<FontAtlas, string> flat = f.atlas(120.0, "_");
+    if (!flat.ok || flat.value.glyphs.data[0].x + flat.value.glyphs.data[0].width > flat.value.width) {
+        printf("FAIL atlas of a wide glyph\n");
+        fails++;
+    }
+    if (flat.ok) flat.value.free();
     f.free();
     printf("font: %d failures (%d characters, %d kerning pairs)\n", fails, chars, pairs);
     return fails == 0 ? 0 : 1;

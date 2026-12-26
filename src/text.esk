@@ -192,17 +192,25 @@ Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars) {
     float scale = Font_scale(self, px);
     int64 i = 0;
     int area = 0;
+    int widest = 0;
     while (chars[i] != 0) {
         uint32 cp = font_utf8_next(chars, &i);
         int g = Font_glyph(self, cp);
-        GlyphBitmap b = Font_render(self, g, px)?;
+        Result<GlyphBitmap, string> drawn = Font_render(self, g, px);
+        if (!drawn.ok) {
+            for (k in 0..bitmaps.size) bitmaps.data[k].free();
+            List_free(&a.glyphs);
+            return Err<FontAtlas, string>(drawn.error);
+        }
+        GlyphBitmap b = drawn.value;
+        if (b.width > widest) widest = b.width;
         FontAtlasGlyph e = FontAtlasGlyph{cp, g, 0, 0, b.width, b.height, b.left, b.top, (float)Font_advance(self, g) * scale};
         List_push(&a.glyphs, e);
         List_push(&bitmaps, b);
         area += (b.width + 2) * (b.height + 2);
     }
     int side = 64;
-    while (side * side < area * 2) side = side * 2;
+    while (side * side < area * 2 || side < widest + 2) side = side * 2;
     a.width = side;
     int x = 1;
     int y = 1;
