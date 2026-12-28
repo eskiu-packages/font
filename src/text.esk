@@ -180,8 +180,12 @@ void Font_draw(*Font self, string text, float px, *uint8 rgba, int width, int he
     }
 }
 
+// The widest and tallest an atlas may be, in pixels: what GPUs take.
+const int kFontAtlasMax = 16384;
+
 // Renders every character of chars (UTF-8) at px pixels into one atlas,
-// packed in rows with a pixel of space around each glyph.
+// packed in rows with a pixel of space around each glyph. An error when they
+// do not fit in 16384 by 16384 pixels.
 Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars) {
     FontAtlas a;
     a.size = px;
@@ -191,7 +195,7 @@ Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars) {
     defer List_free(&bitmaps);
     float scale = Font_scale(self, px);
     int64 i = 0;
-    int area = 0;
+    int64 area = 0;
     int widest = 0;
     while (chars[i] != 0) {
         uint32 cp = font_utf8_next(chars, &i);
@@ -207,16 +211,17 @@ Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars) {
         FontAtlasGlyph e = FontAtlasGlyph{cp, g, 0, 0, b.width, b.height, b.left, b.top, (float)Font_advance(self, g) * scale};
         List_push(&a.glyphs, e);
         List_push(&bitmaps, b);
-        area += (b.width + 2) * (b.height + 2);
+        area += ((int64)b.width + 2) * ((int64)b.height + 2);
     }
     int side = 64;
-    while (side * side < area * 2 || side < widest + 2) side = side * 2;
+    while (side <= kFontAtlasMax && ((int64)side * side < area * 2 || side < widest + 2)) side = side * 2;
     a.width = side;
     int x = 1;
     int y = 1;
     int row = 0;
     for (k in 0..a.glyphs.size) {
         FontAtlasGlyph* e = &a.glyphs.data[k];
+        if (side > kFontAtlasMax || y > kFontAtlasMax) break;
         if (x + e.width + 1 > side) {
             x = 1;
             y = y + row + 1;
@@ -227,10 +232,15 @@ Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars) {
         x = x + e.width + 1;
         if (e.height > row) row = e.height;
     }
+    if (side > kFontAtlasMax || y + row + 1 > kFontAtlasMax) {
+        for (k in 0..bitmaps.size) bitmaps.data[k].free();
+        List_free(&a.glyphs);
+        return Err<FontAtlas, string>("font: the atlas would be over 16384 pixels wide or tall");
+    }
     int h = 1;
     while (h < y + row + 1) h = h * 2;
     a.height = h;
-    a.pixels = alloc<uint8>(a.width * a.height);
+    a.pixels = alloc<uint8>((int64)a.width * a.height);
     for (k in 0..a.glyphs.size) {
         FontAtlasGlyph* e = &a.glyphs.data[k];
         GlyphBitmap* b = &bitmaps.data[k];

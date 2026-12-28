@@ -192,6 +192,14 @@ Draws text into an RGBA image (width x height pixels, 4 bytes each) with the
 first baseline at (x, y), blending color (0xRRGGBBAA) by each pixel's
 coverage.
 
+### kFontAtlasMax
+
+```eskiu
+const int kFontAtlasMax = 16384;
+```
+
+The widest and tallest an atlas may be, in pixels: what GPUs take.
+
 ### Font_atlas
 
 ```eskiu
@@ -199,7 +207,8 @@ Result<FontAtlas, string> Font_atlas(*Font self, float px, string chars)
 ```
 
 Renders every character of chars (UTF-8) at px pixels into one atlas,
-packed in rows with a pixel of space around each glyph.
+packed in rows with a pixel of space around each glyph. An error when they
+do not fit in 16384 by 16384 pixels.
 
 ### FontAtlas_find
 
