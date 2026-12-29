@@ -19,7 +19,7 @@ import <font/ttf>;
 
 // A glyph's 8-bit coverage bitmap, width x height bytes (0 empty, 255 covered), top row
 // first. left and top place it: its top-left pixel is left pixels right of the pen and top
-// pixels above the baseline.
+// pixels below the baseline (negative above it, as for most glyphs).
 struct GlyphBitmap {
     int width;
     int height;

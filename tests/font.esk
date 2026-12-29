@@ -34,6 +34,48 @@ double outline_area(List<FontCurve>* cs) {
     return fabs(a);
 }
 
+// e with an acute, its accent placed by matching two points instead of an offset.
+void placed_by_points(Font* f) {
+    uint64 g = 0;
+    uint64 n = 0;
+    _f_glyph_range(f, f.glyph(0xE9), &g, &n);
+    List<float> e;
+    List<FontCurve> unused;
+    _FontXf id = _FontXf{1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+    int budget = 262144;
+    _f_outline(f, (int)_f_u16(f, g + 12), &id, &unused, &e, 0, &budget);
+    int curves = unused.size;
+    uint64 second = g + 16 + ((_f_u16(f, g + 10) & 1) != 0 ? 2 : 0);
+    uint32 flags = _f_u16(f, second);
+    if ((flags & 1) == 0 || e.size < 8) {
+        printf("FAIL points: not the glyph expected\n");
+        fails++;
+        return;
+    }
+    uint8[6] was;
+    memcpy(&was[0], f.data + second, 2);
+    memcpy(&was[2], f.data + second + 4, 4);
+    f.data[second + 1] = (uint8)(flags & 0xFD);
+    f.data[second + 4] = 0;
+    f.data[second + 5] = 3;
+    f.data[second + 6] = 0;
+    f.data[second + 7] = 0;
+    List<FontCurve> all;
+    List<float> points;
+    budget = 262144;
+    bool ok = _f_outline(f, f.glyph(0xE9), &id, &all, &points, 0, &budget);
+    if (!ok || all.size <= curves || fabsf(points.data[e.size] - e.data[6]) > 0.01 || fabsf(points.data[e.size + 1] - e.data[7]) > 0.01) {
+        printf("FAIL points: the accent is not on the point\n");
+        fails++;
+    }
+    memcpy(f.data + second, &was[0], 2);
+    memcpy(f.data + second + 4, &was[2], 4);
+    all.free();
+    points.free();
+    e.free();
+    unused.free();
+}
+
 int main() {
     Result<Font, string> fr = font_load("tests/data/DejaVuSans-Latin1.ttf");
     if (!fr.ok) {
@@ -157,6 +199,28 @@ int main() {
             fails++;
         }
     }
+
+    // overlong forms, a surrogate and a value past U+10FFFF
+    string[4] bad = {"\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80"};
+    for (k in 0..4) {
+        at = 0;
+        if (font_utf8_next(bad[k], &at) != 0xFFFD || at != 1) {
+            printf("FAIL utf-8 bad %d\n", k);
+            fails++;
+        }
+    }
+    // over a clear image the text keeps its own color to its edges
+    *uint8 clear = alloc<uint8>(200 * 60 * 4);
+    f.draw("Eskiu", 32.0, clear, 200, 60, 10.0, 40.0, 0xFF8040FF);
+    for (k in 0..200 * 60) {
+        if (clear[k * 4 + 3] > 0 && (clear[k * 4] != 255 || clear[k * 4 + 1] != 128 || clear[k * 4 + 2] != 64)) {
+            printf("FAIL draw over a clear image\n");
+            fails++;
+            break;
+        }
+    }
+    free(clear);
+    placed_by_points(&f);
 
     int64 len = 0;
     *uint8 file = fs_read_all("tests/data/DejaVuSans-Latin1.ttf", &len);

@@ -59,15 +59,6 @@ struct FontBox {
     int y1;
 }
 
-String _font_err;
-
-string _font_fail(string what) {
-    String_clear(&_font_err);
-    String_append(&_font_err, "font: ");
-    String_append(&_font_err, what);
-    return _font_err.data;
-}
-
 uint32 _f_u16(*Font f, uint64 at) {
     if (at + 2 > f.len) return 0;
     return (uint32)f.data[at] << 8 | (uint32)f.data[at + 1];
@@ -104,7 +95,7 @@ uint32 _f_table(*Font f, string tag, *uint32 size) {
 Result<Font, string> font_load(string path) {
     int64 n = 0;
     *uint8 d = fs_read_all(path, &n);
-    if (d == null) return Err<Font, string>(_font_fail("cannot read the file"));
+    if (d == null) return Err<Font, string>("font: cannot read the file");
     Result<Font, string> r = font_parse(d, (uint64)n);
     if (!r.ok) free(d);
     return r;
@@ -116,10 +107,10 @@ Result<Font, string> font_parse(*uint8 data, uint64 len) {
     Font f;
     f.data = data;
     f.len = len;
-    if (len < 12) return Err<Font, string>(_font_fail("the file is too short"));
+    if (len < 12) return Err<Font, string>("font: the file is too short");
     uint32 tag = _f_u32(&f, 0);
-    if (tag == 0x4F54544F) return Err<Font, string>(_font_fail("CFF (PostScript) outlines are not supported"));
-    if (tag != 0x00010000 && tag != 0x74727565) return Err<Font, string>(_font_fail("not a TrueType font"));
+    if (tag == 0x4F54544F) return Err<Font, string>("font: CFF (PostScript) outlines are not supported");
+    if (tag != 0x00010000 && tag != 0x74727565) return Err<Font, string>("font: not a TrueType font");
     uint32 head = _f_table(&f, "head", null);
     uint32 hhea = _f_table(&f, "hhea", null);
     uint32 maxp = _f_table(&f, "maxp", null);
@@ -129,7 +120,7 @@ Result<Font, string> font_parse(*uint8 data, uint64 len) {
     f.hmtx = _f_table(&f, "hmtx", null);
     f.kern = _f_table(&f, "kern", null);
     if (head == 0 || hhea == 0 || maxp == 0 || cmap == 0 || f.loca == 0 || f.glyf == 0 || f.hmtx == 0) {
-        return Err<Font, string>(_font_fail("a required table is missing"));
+        return Err<Font, string>("font: a required table is missing");
     }
     f.units_per_em = (int)_f_u16(&f, head + 18);
     f.loca_long = _f_s16(&f, head + 50) != 0;
@@ -138,7 +129,7 @@ Result<Font, string> font_parse(*uint8 data, uint64 len) {
     f.descent = _f_s16(&f, hhea + 6);
     f.line_gap = _f_s16(&f, hhea + 8);
     f.num_hmetrics = (int)_f_u16(&f, hhea + 34);
-    if (f.units_per_em <= 0 || f.num_glyphs <= 0 || f.num_hmetrics <= 0) return Err<Font, string>(_font_fail("bad header values"));
+    if (f.units_per_em <= 0 || f.num_glyphs <= 0 || f.num_hmetrics <= 0) return Err<Font, string>("font: bad header values");
     uint32 nsub = _f_u16(&f, cmap + 2);
     uint32 best = 0;
     int best_fmt = 0;
@@ -159,7 +150,7 @@ Result<Font, string> font_parse(*uint8 data, uint64 len) {
             best_fmt = 4;
         }
     }
-    if (best == 0) return Err<Font, string>(_font_fail("no Unicode character map (format 4 or 12)"));
+    if (best == 0) return Err<Font, string>("font: no Unicode character map (format 4 or 12)");
     f.cmap = best;
     f.cmap_format = best_fmt;
     return Ok<Font, string>(f);
@@ -314,7 +305,7 @@ void _f_add(List<FontCurve>* out, _FontXf* t, float x0, float y0, float cx, floa
 }
 
 // Appends the curves of a simple glyph; false when its data is malformed.
-bool _f_simple(*Font self, uint64 at, uint64 len, int ncontours, _FontXf* t, List<FontCurve>* out) {
+bool _f_simple(*Font self, uint64 at, uint64 len, int ncontours, _FontXf* t, List<FontCurve>* out, List<float>* points) {
     uint64 end = at + len;
     uint64 p = at + 10;
     if (p + (uint64)ncontours * 2 + 2 > end) return false;
@@ -375,6 +366,12 @@ bool _f_simple(*Font self, uint64 at, uint64 len, int ncontours, _FontXf* t, Lis
             fp += 2;
         }
         ys[k] = (float)v;
+    }
+    if (points != null) {
+        for (k in 0..npoints) {
+            points.push(t.a * xs[k] + t.c * ys[k] + t.e);
+            points.push(t.b * xs[k] + t.d * ys[k] + t.f);
+        }
     }
     int first = 0;
     for (c in 0..ncontours) {
@@ -446,8 +443,9 @@ float _f_f2dot14(*Font self, uint64 at) {
 }
 
 // `budget` is the curves left for the whole glyph, a component taking 256 too: composites of
-// composites would multiply without end.
-bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, *int budget) {
+// composites would multiply without end. `points` (null to skip them) gets each point, x then y,
+// for the composites that place a component by matching two points.
+bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, List<float>* points, int depth, *int budget) {
     *budget -= 256;
     if (depth > 8 || *budget < 0) return false;
     uint64 at = 0;
@@ -458,12 +456,16 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, 
     int ncontours = _f_s16(self, at);
     if (ncontours >= 0) {
         int before = out.size;
-        bool ok = ncontours == 0 || _f_simple(self, at, len, ncontours, t, out);
+        bool ok = ncontours == 0 || _f_simple(self, at, len, ncontours, t, out, points);
         *budget -= out.size - before;
         return ok;
     }
     uint64 p = at + 10;
     uint64 end = at + len;
+    List<float> own;
+    defer own.free();
+    if (points == null) points = &own;
+    int base = points.size / 2;
     while (true) {
         if (p + 4 > end) return false;
         uint32 flags = _f_u16(self, p);
@@ -482,7 +484,11 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, 
             dy = (float)(int8)self.data[p + 1];
             p += 2;
         }
+        int to = -1;
+        int from = -1;
         if ((flags & 2) == 0) {
+            to = (flags & 1) != 0 ? (int)_f_u16(self, p - 4) : (int)self.data[p - 2];
+            from = (flags & 1) != 0 ? (int)_f_u16(self, p - 2) : (int)self.data[p - 1];
             dx = 0.0;
             dy = 0.0;
         }
@@ -505,9 +511,33 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, 
             m.d = _f_f2dot14(self, p + 6);
             p += 8;
         }
+        // SCALED_COMPONENT_OFFSET: the offset is in the component's own scale
+        if ((flags & 0x1800) == 0x800) {
+            m.e = m.e * sqrtf(m.a * m.a + m.b * m.b);
+            m.f = m.f * sqrtf(m.c * m.c + m.d * m.d);
+        }
         _FontXf c = _FontXf{t.a * m.a + t.c * m.b, t.b * m.a + t.d * m.b, t.a * m.c + t.c * m.d, t.b * m.c + t.d * m.d,
             t.a * m.e + t.c * m.f + t.e, t.b * m.e + t.d * m.f + t.f};
-        if (!_f_outline(self, child, &c, out, depth + 1, budget)) return false;
+        int first_curve = out.size;
+        int first_point = points.size / 2;
+        if (!_f_outline(self, child, &c, out, points, depth + 1, budget)) return false;
+        if (to >= 0 && base + to < first_point && first_point + from < points.size / 2) {
+            float mx = points.data[(base + to) * 2] - points.data[(first_point + from) * 2];
+            float my = points.data[(base + to) * 2 + 1] - points.data[(first_point + from) * 2 + 1];
+            for (k in first_point..points.size / 2) {
+                points.data[k * 2] += mx;
+                points.data[k * 2 + 1] += my;
+            }
+            for (k in first_curve..out.size) {
+                FontCurve* q = &out.data[k];
+                q.x0 += mx;
+                q.cx += mx;
+                q.x1 += mx;
+                q.y0 += my;
+                q.cy += my;
+                q.y1 += my;
+            }
+        }
         if ((flags & 0x20) == 0) break;
     }
     return true;
@@ -518,5 +548,5 @@ bool _f_outline(*Font self, int g, _FontXf* t, List<FontCurve>* out, int depth, 
 bool Font_outline(*Font self, int g, List<FontCurve>* out) {
     _FontXf id = _FontXf{1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
     int budget = 262144;
-    return _f_outline(self, g, &id, out, 0, &budget);
+    return _f_outline(self, g, &id, out, null, 0, &budget);
 }

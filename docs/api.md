@@ -45,7 +45,7 @@ struct GlyphBitmap {
 
 A glyph's 8-bit coverage bitmap, width x height bytes (0 empty, 255 covered), top row
 first. left and top place it: its top-left pixel is left pixels right of the pen and top
-pixels above the baseline.
+pixels below the baseline (negative above it, as for most glyphs).
 
 ### GlyphBitmap_free
 
@@ -190,7 +190,7 @@ void Font_draw(*Font self, string text, float px, *uint8 rgba, int width, int he
 
 Draws text into an RGBA image (width x height pixels, 4 bytes each) with the
 first baseline at (x, y), blending color (0xRRGGBBAA) by each pixel's
-coverage.
+coverage. The image's alpha is straight (not premultiplied).
 
 ### kFontAtlasMax
 
